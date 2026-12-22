@@ -105,7 +105,7 @@ export default function LoadBalancer() {
         throw results[0].reason;
       }
 
-      const policyData = results[0].value;
+      const policyData = results[0].value.data;
 
       const policy = getPolicyName(
         policyData.policy ||
@@ -118,8 +118,7 @@ export default function LoadBalancer() {
       setSelectedPolicy(policy);
 
       if (results[1].status === "fulfilled") {
-        const instanceData = results[1].value;
-
+        const instanceData = results[1].value.data;
         setServers(
           Array.isArray(instanceData)
             ? instanceData
@@ -160,10 +159,12 @@ export default function LoadBalancer() {
         selectedPolicy
       );
 
+      const responseData = result.data;
+
       const confirmedPolicy = getPolicyName(
-        result.policy ||
-        result.current_policy ||
-        result.algorithm ||
+        responseData.policy ||
+        responseData.current_policy ||
+        responseData.algorithm ||
         selectedPolicy
       );
 

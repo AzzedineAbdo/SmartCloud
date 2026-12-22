@@ -1,5 +1,6 @@
 
 import { useCallback, useEffect, useState } from "react";
+
 import {
   Activity,
   ArrowDownRight,
@@ -32,15 +33,22 @@ import {
   YAxis,
 } from "recharts";
 
-// -----------------------------------------
+// =========================================
 // Helpers
-// -----------------------------------------
+// =========================================
 
 function numberValue(...values) {
   for (const value of values) {
-    const parsed = Number(value);
-    if (value !== undefined && value !== null && Number.isFinite(parsed)) {
-      return parsed;
+    if (
+      value !== undefined &&
+      value !== null &&
+      value !== ""
+    ) {
+      const parsed = Number(value);
+
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
     }
   }
 
@@ -49,7 +57,7 @@ function numberValue(...values) {
 
 function formatNumber(value) {
   return new Intl.NumberFormat("en-US", {
-    maximumFractionDigits: 1,
+    maximumFractionDigits: 2,
   }).format(numberValue(value));
 }
 
@@ -57,84 +65,157 @@ function formatPercent(value) {
   return `${numberValue(value).toFixed(1)}%`;
 }
 
-function getStatus(server) {
-  if (server.healthy === true || server.status === "healthy") {
+function getStatus(server = {}) {
+  if (
+    server.healthy === true ||
+    String(server.status).toLowerCase() === "healthy"
+  ) {
     return "Healthy";
   }
 
-  if (server.healthy === false || server.status === "unhealthy") {
+  if (
+    server.healthy === false ||
+    String(server.status).toLowerCase() === "unhealthy"
+  ) {
     return "Unhealthy";
   }
 
   return server.status || "Unknown";
 }
 
-function normalizeDashboard(data = {}) {
-  const metrics = data.metrics || data;
+// =========================================
+// Normalize Dashboard API Response
+// =========================================
 
-  const servers =
-    data.servers ||
-    data.instances ||
-    metrics.servers ||
-    [];
+function normalizeDashboard(data = {}) {
+  const metrics = data.metrics || {};
+  const instanceData = data.instances || {};
+
+  // Actual server list is inside instances.servers
+  const servers = Array.isArray(instanceData.servers)
+    ? instanceData.servers
+    : Array.isArray(data.servers)
+      ? data.servers
+      : Array.isArray(instanceData)
+        ? instanceData
+        : Array.isArray(metrics.servers)
+          ? metrics.servers
+          : [];
+
+  // Instance statistics
+  const totalInstances = numberValue(
+    instanceData.total,
+    data.total_instances,
+    metrics.total_instances,
+    servers.length
+  );
+
+  const activeInstances = numberValue(
+    instanceData.active,
+    data.active_instances,
+    metrics.active_instances,
+    servers.filter(
+      (server) => server.healthy === true && !server.draining
+    ).length
+  );
 
   const healthy = numberValue(
+    instanceData.healthy,
     data.healthy_instances,
     data.healthy_servers,
     metrics.healthy_instances,
     metrics.healthy_servers,
-    servers.filter((server) => getStatus(server) === "Healthy").length
+    servers.filter(
+      (server) => getStatus(server) === "Healthy"
+    ).length
   );
 
   const unhealthy = numberValue(
+    instanceData.unhealthy,
     data.unhealthy_instances,
     data.unhealthy_servers,
     metrics.unhealthy_instances,
     metrics.unhealthy_servers,
-    servers.filter((server) => getStatus(server) === "Unhealthy").length
+    servers.filter(
+      (server) => getStatus(server) === "Unhealthy"
+    ).length
   );
 
+  // Request statistics
+  const totalRequests = numberValue(
+    metrics.total_requests,
+    metrics.totalRequests
+  );
+
+  const successfulRequests = numberValue(
+    metrics.successful_requests,
+    metrics.successfulRequests
+  );
+
+  const failedRequests = numberValue(
+    metrics.failed_requests,
+    metrics.failedRequests
+  );
+
+  const requestRate = numberValue(
+    metrics.request_rate,
+    metrics.requests_per_second,
+    metrics.rps
+  );
+
+  const averageLatency = numberValue(
+    metrics.average_latency_ms,
+    metrics.avg_latency_ms,
+    metrics.averageLatency
+  );
+
+  const errorRate = numberValue(
+    metrics.error_rate,
+    metrics.errorRate,
+    totalRequests > 0
+      ? (failedRequests / totalRequests) * 100
+      : 0
+  );
+
+  // Return normalized data for the UI
   return {
-    totalRequests: numberValue(
-      metrics.total_requests,
-      metrics.requests,
-      data.total_requests
-    ),
+    totalRequests,
+    successfulRequests,
+    failedRequests,
+    requestRate,
+    averageLatency,
+    errorRate,
 
-    requestRate: numberValue(
-      metrics.requests_per_second,
-      metrics.request_rate,
-      metrics.rps,
-      data.request_rate
-    ),
-
-    averageLatency: numberValue(
-      metrics.avg_latency_ms,
-      metrics.average_latency_ms,
-      metrics.average_latency,
-      data.avg_latency_ms
-    ),
-
-    errorRate: numberValue(
-      metrics.error_rate,
-      metrics.error_rate_percent,
-      data.error_rate
-    ),
-
-    totalInstances: numberValue(
-      data.total_instances,
-      data.instance_count,
-      metrics.total_instances,
-      servers.length
-    ),
-
+    totalInstances,
+    activeInstances,
     healthy,
     unhealthy,
+
     servers,
+
+    loadBalancerStatus:
+      data.load_balancer?.status || "Unknown",
+
+    policy:
+      data.load_balancer?.policy || "Unknown",
+
+    autoscalingEnabled:
+      data.autoscaling?.enabled === true,
+
+    cloudBurstingEnabled:
+      data.autoscaling?.config?.cloud_bursting_enabled === true,
+
+    cpuUsage: numberValue(
+      data.autoscaling?.cpu_usage
+    ),
   };
 }
 
-function normalizeSnapshots(data) {
+// =========================================
+// Normalize Analytics Snapshots
+// =========================================
+
+function normalizeSnapshots(data = {}) {
   const snapshots =
     data?.snapshots ||
     data?.history ||
@@ -167,9 +248,9 @@ function normalizeSnapshots(data) {
   }));
 }
 
-// -----------------------------------------
+// =========================================
 // Reusable Components
-// -----------------------------------------
+// =========================================
 
 function MetricCard({
   title,
@@ -177,7 +258,6 @@ function MetricCard({
   subtitle,
   icon: Icon,
   iconColor,
-  trend,
 }) {
   return (
     <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5 transition hover:border-slate-700">
@@ -197,16 +277,10 @@ function MetricCard({
         </div>
       </div>
 
-      <div className="mt-4 flex items-center justify-between">
+      <div className="mt-4">
         <p className="text-xs text-slate-500">
           {subtitle}
         </p>
-
-        {trend && (
-          <span className="flex items-center gap-1 text-xs text-slate-400">
-            {trend}
-          </span>
-        )}
       </div>
     </div>
   );
@@ -228,6 +302,7 @@ function StatusBadge({ status }) {
           healthy ? "bg-emerald-400" : "bg-rose-400"
         }`}
       />
+
       {status}
     </span>
   );
@@ -237,22 +312,31 @@ function EmptyState({ message }) {
   return (
     <div className="flex min-h-48 flex-col items-center justify-center text-center">
       <Database size={28} className="mb-3 text-slate-600" />
-      <p className="text-sm text-slate-400">{message}</p>
+
+      <p className="text-sm text-slate-400">
+        {message}
+      </p>
     </div>
   );
 }
 
-// -----------------------------------------
+// =========================================
 // Dashboard Page
-// -----------------------------------------
+// =========================================
 
 export default function Dashboard() {
   const [dashboard, setDashboard] = useState(null);
   const [chartData, setChartData] = useState([]);
+
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+
   const [error, setError] = useState("");
   const [lastUpdated, setLastUpdated] = useState(null);
+
+  // =======================================
+  // Load Dashboard Data
+  // =======================================
 
   const loadDashboard = useCallback(async (manual = false) => {
     if (manual) {
@@ -265,35 +349,57 @@ export default function Dashboard() {
         analyticsAPI.get(),
       ]);
 
+      // Dashboard API
       const dashboardResult = results[0];
 
       if (dashboardResult.status === "rejected") {
         throw dashboardResult.reason;
       }
 
+      const dashboardData = dashboardResult.value?.data;
+
+      if (!dashboardData) {
+        throw new Error("Dashboard API returned empty data.");
+      }
+
       setDashboard(
-        normalizeDashboard(dashboardResult.value)
+        normalizeDashboard(dashboardData)
       );
 
+      // Analytics API
       const analyticsResult = results[1];
 
       if (analyticsResult.status === "fulfilled") {
+        const analyticsData = analyticsResult.value?.data;
+
         setChartData(
-          normalizeSnapshots(analyticsResult.value)
+          normalizeSnapshots(analyticsData || {})
         );
+      } else {
+        setChartData([]);
       }
 
       setError("");
       setLastUpdated(new Date());
+
     } catch (err) {
+      console.error("Dashboard loading error:", err);
+
       setError(
-        err.message || "Unable to connect to SmartCloud Backend."
+        err.response?.data?.message ||
+        err.message ||
+        "Unable to connect to SmartCloud Backend."
       );
+
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   }, []);
+
+  // =======================================
+  // Automatic Refresh
+  // =======================================
 
   useEffect(() => {
     loadDashboard();
@@ -305,27 +411,50 @@ export default function Dashboard() {
     return () => clearInterval(interval);
   }, [loadDashboard]);
 
+  // =======================================
+  // Default Statistics
+  // =======================================
+
   const stats = dashboard || {
     totalRequests: 0,
+    successfulRequests: 0,
+    failedRequests: 0,
     requestRate: 0,
     averageLatency: 0,
     errorRate: 0,
+
     totalInstances: 0,
+    activeInstances: 0,
     healthy: 0,
     unhealthy: 0,
+
     servers: [],
+
+    loadBalancerStatus: "Unknown",
+    policy: "Unknown",
+    autoscalingEnabled: false,
+    cloudBurstingEnabled: false,
+    cpuUsage: 0,
   };
+
+  // =======================================
+  // Dashboard UI
+  // =======================================
 
   return (
     <div className="min-h-screen space-y-7 bg-slate-950 p-5 text-white md:p-8">
 
       {/* Header */}
+
       <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
         <div>
           <div className="mb-2 flex items-center gap-2 text-sm text-slate-400">
             <Cloud size={16} className="text-cyan-400" />
+
             SmartCloud Platform
+
             <span className="text-slate-600">/</span>
+
             Overview
           </div>
 
@@ -354,12 +483,14 @@ export default function Dashboard() {
               size={16}
               className={refreshing ? "animate-spin" : ""}
             />
+
             Refresh
           </button>
         </div>
       </div>
 
-      {/* Backend Connection */}
+      {/* Backend Connection Error */}
+
       {error && (
         <div className="flex items-start gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4">
           <TriangleAlert
@@ -384,6 +515,7 @@ export default function Dashboard() {
       )}
 
       {/* Loading */}
+
       {loading && !dashboard && (
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-10 text-center">
           <RefreshCw
@@ -398,9 +530,11 @@ export default function Dashboard() {
       )}
 
       {/* Dashboard Content */}
+
       {!loading && (
         <>
           {/* Metric Cards */}
+
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
 
             <MetricCard
@@ -438,9 +572,11 @@ export default function Dashboard() {
           </div>
 
           {/* Infrastructure Overview */}
+
           <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
 
             {/* Performance Chart */}
+
             <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 xl:col-span-2">
               <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -483,6 +619,7 @@ export default function Dashboard() {
                             stopColor="#22d3ee"
                             stopOpacity={0.25}
                           />
+
                           <stop
                             offset="95%"
                             stopColor="#22d3ee"
@@ -502,6 +639,7 @@ export default function Dashboard() {
                             stopColor="#a78bfa"
                             stopOpacity={0.2}
                           />
+
                           <stop
                             offset="95%"
                             stopColor="#a78bfa"
@@ -559,6 +697,7 @@ export default function Dashboard() {
             </div>
 
             {/* Instance Summary */}
+
             <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
               <div className="mb-6">
                 <h2 className="text-lg font-semibold">
@@ -572,7 +711,10 @@ export default function Dashboard() {
 
               <div className="mb-6 flex items-center justify-center">
                 <div className="flex h-36 w-36 flex-col items-center justify-center rounded-full border-8 border-slate-800">
-                  <Server size={23} className="text-cyan-400" />
+                  <Server
+                    size={23}
+                    className="text-cyan-400"
+                  />
 
                   <span className="mt-2 text-3xl font-bold">
                     {formatNumber(stats.totalInstances)}
@@ -585,12 +727,14 @@ export default function Dashboard() {
               </div>
 
               <div className="space-y-4">
+
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-2 text-sm text-slate-400">
                     <CheckCircle2
                       size={16}
                       className="text-emerald-400"
                     />
+
                     Healthy
                   </span>
 
@@ -621,6 +765,7 @@ export default function Dashboard() {
                       size={16}
                       className="text-rose-400"
                     />
+
                     Unhealthy
                   </span>
 
@@ -644,11 +789,13 @@ export default function Dashboard() {
                     }}
                   />
                 </div>
+
               </div>
             </div>
           </div>
 
           {/* Server Instances Table */}
+
           <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-5">
               <div>
@@ -663,6 +810,7 @@ export default function Dashboard() {
 
               <div className="flex items-center gap-2 rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-400">
                 <Globe size={15} />
+
                 {stats.totalInstances} instances
               </div>
             </div>
@@ -730,7 +878,9 @@ export default function Dashboard() {
                         </td>
 
                         <td className="px-5 py-4">
-                          <StatusBadge status={getStatus(server)} />
+                          <StatusBadge
+                            status={getStatus(server)}
+                          />
                         </td>
                       </tr>
                     ))}
@@ -743,6 +893,7 @@ export default function Dashboard() {
           </div>
 
           {/* System Status */}
+
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
 
             <div className="flex items-center gap-4 rounded-2xl border border-slate-800 bg-slate-900 p-5">
@@ -756,7 +907,11 @@ export default function Dashboard() {
                 </p>
 
                 <p className="mt-1 font-semibold text-white">
-                  Monitoring
+                  {stats.loadBalancerStatus}
+                </p>
+
+                <p className="mt-1 text-xs text-slate-500">
+                  Policy: {stats.policy}
                 </p>
               </div>
 
@@ -777,7 +932,13 @@ export default function Dashboard() {
                 </p>
 
                 <p className="mt-1 font-semibold text-white">
-                  {stats.unhealthy > 0 ? "Attention required" : "Monitoring"}
+                  {stats.unhealthy > 0
+                    ? "Attention required"
+                    : "Monitoring"}
+                </p>
+
+                <p className="mt-1 text-xs text-slate-500">
+                  {stats.healthy} healthy / {stats.unhealthy} unhealthy
                 </p>
               </div>
 
@@ -799,6 +960,10 @@ export default function Dashboard() {
 
                 <p className="mt-1 font-semibold text-white">
                   SmartCloud
+                </p>
+
+                <p className="mt-1 text-xs text-slate-500">
+                  Auto-scaling: {stats.autoscalingEnabled ? "Enabled" : "Disabled"}
                 </p>
               </div>
 
